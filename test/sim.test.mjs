@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   C, SPECIES, LEVELS, SAVE_VERSION,
   createGame, createPlant, stepGame, weatherAt, plantStage,
-  waterPlant, refillCan, cutPlant, sprayPlant, replant, serveLady,
+  waterPlant, refillCan, cutPlant, sprayPlant, replant, serveLady, sellBasket,
   buyUpgrade, unlockLevel, switchLevel, setVacationMode, difficulty,
   fastForward, serialize, deserialize, canCapacity, bugsUnlocked, totalFlowers,
 } from '../js/sim.js';
@@ -288,4 +288,78 @@ test('game creation matches level definitions', () => {
   for (const lvl of LEVELS) assert.equal(lvl.mix.length, lvl.plots, `${lvl.key} mix matches plots`);
   for (const p of s.gardens[0].plants) assert.ok(SPECIES[p.species]);
   assert.equal(createPlant('rose').species, 'rose');
+});
+
+test('every new garden starts with one nearly-blooming plant', () => {
+  const s = freshGame();
+  const last = s.gardens[0].plants[LEVELS[0].plots - 1];
+  assert.equal(last.growth, 0.9, 'first payoff lands inside a minute');
+});
+
+test('selling the basket at the gate converts surplus flowers at half value', () => {
+  const s = freshGame();
+  assert.equal(sellBasket(s).ok, false, 'empty basket cannot be sold');
+  s.flowers.daisy = 4; s.flowers.rose = 2; // 4*2 + 2*7 = 22 → 11 coins
+  const r = sellBasket(s);
+  assert.equal(r.ok, true);
+  assert.equal(r.coins, 11);
+  assert.equal(r.count, 6);
+  assert.equal(s.coins, 11);
+  assert.equal(totalFlowers(s), 0);
+});
+
+test('"any" orders are filled with the most valuable flowers first', () => {
+  const s = freshGame();
+  s.flowers.daisy = 5; s.flowers.sunflower = 3;
+  s.ladies.push({ name: 'Pearl', face: 0, species: 'any', count: 2, patience: 0.0001, patienceMax: 100 });
+  const r = serveLady(s, 0);
+  assert.equal(r.ok, true);
+  assert.equal(s.flowers.sunflower, 1, 'sunflowers spent first');
+  assert.equal(s.flowers.daisy, 5, 'daisies kept');
+  assert.ok(r.coins >= 20, 'paid at sunflower value');
+});
+
+test('ladies queue up while you are away (return to customers, not just flowers)', () => {
+  const s = freshGame(21);
+  s.stats.flowersCut = 3; // ladies only come once your flowers are known
+  fastForward(s, T0 + 8 * 3600 * 1000);
+  assert.ok(s.ladies.length > 0, 'someone is waiting at the gate');
+  assert.ok(s.ladies.length <= C.LADY_QUEUE_MAX_BASE + s.level, 'capped at queue max');
+  for (const lady of s.ladies) assert.equal(lady.patience, lady.patienceMax, 'they wait patiently for your return');
+  // and a garden that never cut a flower gets no queue
+  const s2 = freshGame(22);
+  fastForward(s2, T0 + 8 * 3600 * 1000);
+  assert.equal(s2.ladies.length, 0);
+});
+
+test('a full bug swarm kills a plant online, but never offline', () => {
+  const s = freshGame();
+  const p = s.gardens[0].plants[0];
+  p.bugs = C.BUG_MAX; p.health = 10; p.water = 100;
+  let died = false;
+  for (let t = 0; t < 60 && !died; t += 1) {
+    p.water = 100; // keep watered so only the swarm is draining health
+    if (stepGame(s, 1).some((e) => e.type === 'died')) died = true;
+  }
+  assert.ok(died, 'ignored swarm eventually kills the plant');
+  // offline: same setup must survive per the nothing-dies-while-away promise
+  const s2 = freshGame();
+  const q = s2.gardens[0].plants[0];
+  q.bugs = C.BUG_MAX; q.health = 10;
+  fastForward(s2, T0 + 8 * 3600 * 1000);
+  assert.equal(q.alive, true);
+});
+
+test('a save with a corrupted plant is rejected instead of crashing', () => {
+  const s = freshGame();
+  const json = serialize(s, T0);
+  const broken = JSON.parse(json);
+  broken.gardens[0].plants[0].species = 'triffid';
+  assert.equal(deserialize(JSON.stringify(broken), T0 + 1000), null);
+  const broken2 = JSON.parse(json);
+  broken2.gardens[0].plants = 'not an array';
+  assert.equal(deserialize(JSON.stringify(broken2), T0 + 1000), null);
+  const broken3 = JSON.parse(json);
+  delete broken3.ladies;
+  assert.equal(deserialize(JSON.stringify(broken3), T0 + 1000), null);
 });

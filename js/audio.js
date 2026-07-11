@@ -1,6 +1,8 @@
 // Synthesized sound effects — no audio files, everything is WebAudio.
+const MUTE_KEY = 'roxannes-garden-muted';
 let ctx = null;
 let muted = false;
+try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage blocked */ }
 
 function ac() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -8,7 +10,10 @@ function ac() {
   return ctx;
 }
 
-export function setMuted(m) { muted = m; }
+export function setMuted(m) {
+  muted = m;
+  try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch { /* storage blocked */ }
+}
 export function isMuted() { return muted; }
 
 function env(node, t0, a, peak, d) {

@@ -1,5 +1,5 @@
 // Canvas renderer: backgrounds, plants, fountain, gate, ladies, weather, particles.
-import { SPECIES, plantStage, weatherAt, C } from './sim.js';
+import { SPECIES, plantStage, weatherAt, totalFlowers, C } from './sim.js';
 import { W, H, plotPositions, fountainPos, gatePos, ladyPos } from './layout.js';
 import { drawRoxanne } from './roxanne.js';
 
@@ -101,7 +101,12 @@ export function render(ctx, state, view, rox, dt) {
   drawFountain(ctx, view.t);
 
   // ladies queue (behind plants, at left)
-  state.ladies.forEach((lady, i) => drawLady(ctx, lady, i, view.t, view.hover?.kind === 'lady' && view.hover.idx === i));
+  state.ladies.forEach((lady, i) => {
+    const servable = lady.species === 'any'
+      ? totalFlowers(state) >= lady.count
+      : state.flowers[lady.species] >= lady.count;
+    drawLady(ctx, lady, i, view.t, view.hover?.kind === 'lady' && view.hover.idx === i, servable);
+  });
 
   // plants + Roxanne, y-sorted for depth
   const plots = plotPositions(state.level);
@@ -556,7 +561,7 @@ export function drawFlowerHead(ctx, x, y, species, size, colors, t) {
 
 // ---------------- old ladies ----------------
 const LADY_DRESSES = ['#9a6bb0', '#c46a8a', '#6a8ac4', '#7aa86a', '#c49a5a', '#b06b6b'];
-export function drawLady(ctx, lady, i, t, hovered) {
+export function drawLady(ctx, lady, i, t, hovered, servable = true) {
   const { x, y } = ladyPos(i);
   const sway = Math.sin(t * 1.5 + i * 2) * 1.2;
   ctx.save();
@@ -600,16 +605,16 @@ export function drawLady(ctx, lady, i, t, hovered) {
   ctx.strokeStyle = '#8c5a4e'; ctx.lineWidth = 1.2;
   ctx.beginPath(); ctx.arc(0, -40.5, 3, 0.3, Math.PI - 0.3); ctx.stroke();
 
-  // patience ring
+  // patience ring — thickness pulses when nearly out, so it's not color-only
   const k = Math.max(0, lady.patience / lady.patienceMax);
   ctx.strokeStyle = k > 0.5 ? '#69b05e' : k > 0.25 ? '#e0a23a' : '#d05045';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = k > 0.25 ? 3 : 3.5 + Math.sin(t * 8) * 1.5;
   ctx.beginPath(); ctx.arc(0, -43, 13, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
 
-  // order bubble
+  // order bubble — green tint when the basket can fill it, red when it can't
   const bw = 46, bx = 20, by = -66;
-  ctx.fillStyle = hovered ? '#fff8e0' : 'rgba(255,255,255,0.94)';
-  ctx.strokeStyle = 'rgba(80,60,40,0.4)'; ctx.lineWidth = 1;
+  ctx.fillStyle = hovered ? '#fff8e0' : servable ? 'rgba(232,248,224,0.96)' : 'rgba(250,228,228,0.94)';
+  ctx.strokeStyle = servable ? 'rgba(90,140,60,0.55)' : 'rgba(170,80,70,0.5)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.roundRect(bx, by, bw, 26, 8); ctx.fill(); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(bx + 4, by + 20); ctx.lineTo(bx - 5, by + 30); ctx.lineTo(bx + 12, by + 26); ctx.closePath(); ctx.fill();
   if (lady.species === 'any') {

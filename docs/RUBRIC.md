@@ -33,3 +33,4 @@ iteration: score all four axes → fix the **lowest** axis first → re-score.
 ## Score log
 | Iteration | Gameplay | UX/UI | Platform | Ops | Weakest link fixed |
 |---|---|---|---|---|---|
+| 1 | 6 | 7 | 6 | 7 | Gameplay: reputation-scaled lady spawns, gate bulk-sell sink, offline lady orders, value-first bouquets, tighter patience, lethal ignored swarms, seeded first bloom. Platform: roundRect polyfill, hidden-tab autosave guard, paused-tab catch-up guard, lady identity tracking, hardened deserialize, HiDPI canvas. UX: weather HUD chip, empty-can reroute, servable bubble tint, persisted mute, aria-live. Ops: CI-gated Pages deploy, LICENSE. |

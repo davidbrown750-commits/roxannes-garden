@@ -19,7 +19,8 @@
       <div class="chip" title="Coins — earned by delivering flowers">🪙 <span id="hud-coins">0</span></div>
       <div class="chip" title="Hearts — reputation with the ladies">💗 <span id="hud-hearts">0</span></div>
       <div class="chip" id="chip-can" title="Watering can — refill at the fountain">💧 <span id="hud-can"></span></div>
-      <div class="chip" id="chip-flowers" title="Flower basket">🧺 <span id="hud-flowers">—</span></div>
+      <div class="chip" id="chip-flowers" title="Flower basket — deliver to ladies, or sell spares at the gate">🧺 <span id="hud-flowers">—</span></div>
+      <div class="chip" id="chip-weather" title="Weather — sun makes plants grow AND dry out faster"><span id="hud-weather">☀️</span></div>
     </div>
     <div class="hud-right">
       <button class="hud-btn" id="btn-shop" title="Upgrades (U)">🛠 Shop</button>
@@ -40,7 +41,7 @@
   </div>
 
   <div id="tutorial" class="hidden"></div>
-  <div id="toasts"></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
 
   <!-- modals -->
   <div id="overlay" class="hidden">

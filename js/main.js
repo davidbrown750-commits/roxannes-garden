@@ -2,9 +2,9 @@
 // bridge between DOM events and the pure sim.
 import {
   createGame, stepGame, weatherAt, plantStage, fastForward,
-  waterPlant, refillCan, cutPlant, sprayPlant, replant, serveLady,
+  waterPlant, refillCan, cutPlant, sprayPlant, replant, serveLady, sellBasket,
   buyUpgrade, unlockLevel, switchLevel, setVacationMode,
-  serialize, deserialize, canCapacity, SPECIES, LEVELS, C,
+  serialize, deserialize, canCapacity, totalFlowers, SPECIES, LEVELS, C,
 } from './sim.js';
 import { W, H, plotPositions, fountainPos, gatePos, ladyPos, dist, REACH, clampWalk } from './layout.js';
 import { render, makeView, spawnBurst, spawnText, FLOWER_COLORS } from './render.js';
@@ -12,8 +12,28 @@ import * as UI from './ui.js';
 import { sfx, setMuted, isMuted } from './audio.js';
 
 const SAVE_KEY = 'roxannes-garden-save-v1';
+
+// roundRect shipped in Safari 16 / Chrome 99 / Firefox 112 — polyfill so one
+// missing method can't freeze the render loop on frame 1
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    r = Math.min(Array.isArray(r) ? r[0] : (r ?? 0), w / 2, h / 2);
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+  };
+}
+
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+// render sharp on HiDPI displays: bigger backing store, same logical coords
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+canvas.width = W * DPR;
+canvas.height = H * DPR;
+ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
 let state;
 let view = makeView();
@@ -37,7 +57,9 @@ let wiltToastAt = -99;
 const params = new URLSearchParams(location.search);
 
 function boot() {
-  const saved = params.has('fresh') ? null : localStorage.getItem(SAVE_KEY);
+  let saved = null;
+  try { saved = params.has('fresh') ? null : localStorage.getItem(SAVE_KEY); }
+  catch { /* storage blocked (private mode etc.) — play sessionless */ }
   let summary = null;
   if (saved) {
     const loaded = deserialize(saved, Date.now());
@@ -123,18 +145,23 @@ function save() {
   if (!state) return;
   try { localStorage.setItem(SAVE_KEY, serialize(state, Date.now())); } catch { /* storage full/blocked */ }
 }
-setInterval(save, 5000);
+// never autosave while hidden: each save bumps savedAt, which would shrink the
+// offline catch-up to nothing after a long stretch in another tab
+setInterval(() => { if (!document.hidden) save(); }, 5000);
 
 // ---------------- offline catch-up when the tab was hidden ----------------
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); save(); }
-  else if (hiddenAt && started && !state.vacationMode) {
+  else if (hiddenAt && started) {
+    const paused = !running || UI.isModalOpen() || state.vacationMode;
     const away = (Date.now() - hiddenAt) / 1000;
-    if (away > 10) {
+    if (!paused && away > 10) {
       const summary = fastForward(state, Date.now());
       if (summary.readyToCut > 0 || summary.thirstyPlants > 0 || summary.newBugs > 0) {
         UI.toast(`While you were away: ${summary.readyToCut} blooming, ${summary.thirstyPlants} thirsty${summary.newBugs ? `, ${summary.newBugs} bug attack!` : ''}`);
       }
+    } else if (paused) {
+      save(); // paused means paused: refresh savedAt so the span is never replayed
     }
     hiddenAt = 0;
   }
@@ -162,6 +189,8 @@ function hitTest(p) {
   }
   const f = fountainPos();
   if (dist(p, f) < 58) return { kind: 'fountain' };
+  const g = gatePos();
+  if (dist(p, { x: g.x, y: g.y - 20 }) < 52) return { kind: 'gate' };
   const plots = plotPositions(state.level);
   let best = null, bestD = 46;
   plots.forEach((pp, i) => {
@@ -177,7 +206,20 @@ canvas.addEventListener('pointerdown', (e) => {
   if (!running || UI.isModalOpen()) return;
   pointerDown = true;
   const p = canvasPoint(e);
-  const hit = hitTest(p);
+  let hit = hitTest(p);
+  // no walk-then-fail: an empty can means the trip should go to the fountain
+  if (hit?.kind === 'plant' && state.canWater === 0) {
+    const plant = state.gardens[state.level].plants[hit.idx];
+    const stage = plantStage(plant);
+    const wouldWater = plant.alive && (forcedTool === 'can' ||
+      (forcedTool === 'auto' && plant.bugs === 0 && stage !== 'bloom' && stage !== 'overgrown' && plant.water < 75));
+    if (wouldWater) {
+      UI.toast('💧 Can is empty — off to the fountain first!');
+      hit = { kind: 'fountain' };
+    }
+  }
+  // remember the lady herself, not her spot in a queue that can shift
+  if (hit?.kind === 'lady') hit = { kind: 'lady', lady: state.ladies[hit.idx] };
   if (hit) {
     pending = hit;
     const tp = pendingTargetPos(hit);
@@ -197,7 +239,7 @@ window.addEventListener('pointerup', () => { pointerDown = false; });
 
 function pendingTargetPos(pend) {
   if (pend.kind === 'fountain') return fountainPos();
-  if (pend.kind === 'lady') return gatePos();
+  if (pend.kind === 'lady' || pend.kind === 'gate') return gatePos();
   return plotPositions(state.level)[pend.idx];
 }
 
@@ -219,10 +261,25 @@ function arriveAndAct() {
     } else UI.toast(r.reason);
   });
 
+  if (pend.kind === 'gate') return queueAct('basket', () => {
+    if (state.ladies.length > 0) {
+      UI.toast('👵 The ladies are waiting — click one to hand over her bouquet');
+      return;
+    }
+    const r = sellBasket(state);
+    if (r.ok) {
+      sfx.coin();
+      const gp = gatePos();
+      spawnBurst(view, 'coin', gp.x, gp.y - 50, 10);
+      spawnText(view, gp.x + 30, gp.y - 80, `+${r.coins}c`, '#ffe27a');
+      UI.toast(`🧺 Sold ${r.count} flowers at the gate for ${r.coins} coins`, 'good');
+    } else { sfx.error(); UI.toast(r.reason, 'bad'); }
+  });
+
   if (pend.kind === 'lady') return queueAct('basket', () => {
-    // ladies may have shuffled; serve the first servable, else the first
-    let idx = Math.min(pend.idx, state.ladies.length - 1);
-    if (idx < 0) return;
+    // the queue may have shifted while Roxanne walked over — find *her*
+    const idx = state.ladies.indexOf(pend.lady);
+    if (idx < 0) { UI.toast('She already shuffled off…'); return; }
     const r = serveLady(state, idx);
     if (r.ok) {
       sfx.coin(); sfx.heart();
@@ -404,6 +461,7 @@ document.getElementById('btn-gardens').onclick = () => { running = false; UI.sho
 document.getElementById('btn-help').onclick = () => { running = false; UI.showHelp(state, api); };
 document.getElementById('btn-pause').onclick = () => { running = false; UI.showPause(api); };
 document.getElementById('btn-logoff').onclick = () => { running = false; UI.showLogoff(api); };
+document.getElementById('btn-sound').textContent = isMuted() ? '🔇' : '🔊';
 document.getElementById('btn-sound').onclick = (e) => {
   setMuted(!isMuted());
   e.target.textContent = isMuted() ? '🔇' : '🔊';
@@ -414,7 +472,12 @@ document.querySelectorAll('.tool-btn').forEach((b) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && UI.isModalOpen() && started) { UI.closeModal(); api.resume(); return; }
+  if (e.key === 'Escape' && UI.isModalOpen() && started) {
+    UI.closeModal();
+    if (state.vacationMode) api.unfreeze(); // escaping the frozen modal = keep playing
+    else api.resume();
+    return;
+  }
   if (UI.isModalOpen()) return;
   const tools = { 1: 'auto', 2: 'can', 3: 'shears', 4: 'spray' };
   if (tools[e.key]) { forcedTool = tools[e.key]; UI.setToolButtons(forcedTool); }

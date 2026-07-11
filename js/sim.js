@@ -37,7 +37,10 @@ export const C = {
   OFFLINE_SIM_CAP_HOURS: 24,
   LADY_QUEUE_MAX_BASE: 2,   // + level
   LADY_SPAWN_EVERY: [40, 75],
-  LADY_PATIENCE: [110, 170],
+  LADY_PATIENCE: [70, 120],
+  OFFLINE_LADY_EVERY: 150,  // while away, a lady queues up every 2.5min (to queue max)
+  BUG_SWARM_HEALTH_DRAIN: 0.7, // health/sec at a full 3-bug infestation (online only)
+  SELL_RATE: 0.5,           // bulk-selling the basket at the gate pays half value
   REPLANT_COST: 5,
 };
 
@@ -125,7 +128,10 @@ export function createPlant(species) {
 }
 
 export function createGarden(levelIdx) {
-  return { plants: LEVELS[levelIdx].mix.map((sp) => createPlant(sp)) };
+  const garden = { plants: LEVELS[levelIdx].mix.map((sp) => createPlant(sp)) };
+  // one plant starts nearly blooming so a fresh garden pays off inside a minute
+  garden.plants[garden.plants.length - 1].growth = 0.9;
+  return garden;
 }
 
 export function createGame(seed, now) {
@@ -204,7 +210,8 @@ export function stepGame(state, dt, opts = {}) {
       // health
       if (p.water <= 0) {
         p.health -= C.DRY_HEALTH_DRAIN * dt;
-      } else if (p.water > 40 && p.health < C.HEALTH_MAX) {
+      } else if (p.water > 40 && p.bugs === 0 && p.health < C.HEALTH_MAX) {
+        // no recovery while infested — spraying is the only cure
         p.health = Math.min(C.HEALTH_MAX, p.health + C.WATERED_HEALTH_REGEN * dt);
       }
       if (p.health <= 0) {
@@ -225,6 +232,17 @@ export function stepGame(state, dt, opts = {}) {
         if (p.bugTimer >= C.BUG_MULTIPLY_EVERY && p.bugs < C.BUG_MAX) {
           p.bugs++; p.bugTimer = 0;
           events.push({ type: 'bugMultiply', level: lvl, plant: i });
+        }
+        // a full swarm starts killing the plant — ignoring bugs must cost you
+        // (online only: the nothing-dies-while-away promise still holds)
+        if (!offline && p.bugs >= C.BUG_MAX) {
+          p.health -= C.BUG_SWARM_HEALTH_DRAIN * dt;
+          if (p.health <= 0) {
+            p.alive = false;
+            state.stats.plantsLost++;
+            events.push({ type: 'died', level: lvl, plant: i });
+            continue;
+          }
         }
       }
 
@@ -292,7 +310,10 @@ function stepLadies(state, dt, events) {
   if (state.stats.flowersCut === 0) return;
   state.ladyTimer -= dt;
   if (state.ladyTimer <= 0 && state.ladies.length < ladyQueueMax(state)) {
-    state.ladyTimer = randRange(state, C.LADY_SPAWN_EVERY);
+    // word spreads: the better your reputation, the faster ladies show up,
+    // so income scales with progress instead of being spawn-timer-capped
+    const reputation = Math.max(0.45, 1 - state.hearts / 150);
+    state.ladyTimer = randRange(state, C.LADY_SPAWN_EVERY) * reputation;
     state.ladies.push(makeLady(state));
     events.push({ type: 'ladyArrived', name: state.ladies[state.ladies.length - 1].name });
   }
@@ -376,7 +397,11 @@ export function serveLady(state, ladyIdx) {
   const bouquet = {};
   if (lady.species === 'any') {
     let remaining = need;
-    for (const sp of Object.keys(state.flowers)) {
+    // most valuable flowers first — an "any" bouquet should never silently
+    // pay out in daisies while roses sit in the basket
+    const byValue = Object.keys(state.flowers)
+      .sort((a, b) => SPECIES[b].flowerValue - SPECIES[a].flowerValue);
+    for (const sp of byValue) {
       const take = Math.min(remaining, state.flowers[sp]);
       if (take > 0) { bouquet[sp] = take; remaining -= take; }
     }
@@ -401,6 +426,22 @@ export function serveLady(state, ladyIdx) {
   state.stats.ladiesServed++;
   state.ladies.splice(ladyIdx, 1);
   return { ok: true, coins, tip, hearts, name: lady.name, line: pick(state, LADY_THANKS) };
+}
+
+// Bulk-sell the whole basket at the gate for half value — surplus flowers
+// always convert to coins, so cutting is never busywork.
+export function sellBasket(state) {
+  let value = 0, count = 0;
+  for (const [sp, n] of Object.entries(state.flowers)) {
+    value += SPECIES[sp].flowerValue * n;
+    count += n;
+    state.flowers[sp] = 0;
+  }
+  if (count === 0) return { ok: false, reason: 'basket is empty' };
+  const coins = Math.max(1, Math.floor(value * C.SELL_RATE));
+  state.coins += coins;
+  state.stats.coinsEarned += coins;
+  return { ok: true, coins, count };
 }
 
 export function buyUpgrade(state, key) {
@@ -457,6 +498,13 @@ export function fastForward(state, now) {
     stepGame(state, dt, { offline: true, bugBudget });
     remaining -= dt;
   }
+  // ladies heard about your garden while you were away — return to customers,
+  // not just to flowers you can't spend (capped at the queue max, full patience)
+  if (state.stats.flowersCut > 0) {
+    const room = ladyQueueMax(state) - state.ladies.length;
+    const arrivals = Math.min(room, Math.floor(capped / C.OFFLINE_LADY_EVERY));
+    for (let i = 0; i < arrivals; i++) state.ladies.push(makeLady(state));
+  }
   state.savedAt = now;
   return summarize(state, before, elapsed);
 }
@@ -485,6 +533,7 @@ function summarize(state, before, elapsedSeconds) {
     readyToCut: after.blooms,
     thirstyPlants: thirsty,
     newBugs: Math.max(0, after.bugs - before.bugs),
+    ladiesWaiting: state.ladies.length,
   };
 }
 
@@ -498,14 +547,25 @@ export function deserialize(json, now) {
   let raw;
   try { raw = JSON.parse(json); } catch { return null; }
   if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) return null;
-  // sanity: required shape, else treat as corrupt
-  if (!raw.gardens || !raw.flowers || typeof raw.seed !== 'number') return null;
+  // sanity: required shape and valid plants, else treat as corrupt
+  if (!raw.gardens || !raw.flowers || typeof raw.seed !== 'number' || !Array.isArray(raw.ladies)) return null;
+  for (const g of Object.values(raw.gardens)) {
+    if (!g || !Array.isArray(g.plants)) return null;
+    for (const p of g.plants) {
+      if (!p || !SPECIES[p.species] || typeof p.growth !== 'number' || typeof p.water !== 'number') return null;
+    }
+  }
   if (raw.vacationMode) {
     // time was paused while logged off — no fast-forward, garden untouched
     const awaySeconds = Math.round(Math.max(0, (now - raw.savedAt) / 1000));
     raw.savedAt = now;
     return { state: raw, summary: { paused: true, awaySeconds } };
   }
-  const summary = fastForward(raw, now);
-  return { state: raw, summary };
+  // a semi-corrupt save must degrade to a fresh start, never a dead page
+  try {
+    const summary = fastForward(raw, now);
+    return { state: raw, summary };
+  } catch {
+    return null;
+  }
 }

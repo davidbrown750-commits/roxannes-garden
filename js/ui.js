@@ -1,6 +1,6 @@
 // DOM layer: HUD, modals, toasts, tutorial banner. main.js passes in an `api`
 // with game actions; this module never touches sim state directly.
-import { SPECIES, LEVELS, UPGRADES, canCapacity, totalFlowers } from './sim.js';
+import { SPECIES, LEVELS, UPGRADES, canCapacity, totalFlowers, weatherAt } from './sim.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,10 +20,15 @@ export function showTutorial(text) {
 }
 
 const FLOWER_EMOJI = { daisy: '🌼', tulip: '🌷', rose: '🌹', sunflower: '🌻' };
+const WEATHER_EMOJI = { sunny: '☀️', partly: '⛅', cloudy: '☁️', rain: '🌧' };
 
 let lastCoins = -1;
 export function updateHUD(state) {
   $('hud-level').textContent = LEVELS[state.level].name;
+  // weather silently doubles evaporation — players need to see it to plan
+  const wx = weatherAt(state.seed, state.gameTime);
+  const soon = wx.segmentFrac > 0.6 && wx.nextKind !== wx.kind ? ` → ${WEATHER_EMOJI[wx.nextKind]}` : '';
+  $('hud-weather').textContent = `${WEATHER_EMOJI[wx.kind]} ${wx.kind}${soon}`;
   $('hud-coins').textContent = state.coins;
   $('hud-hearts').textContent = state.hearts;
   const cap = canCapacity(state);
@@ -151,7 +156,8 @@ export function showHelp(state, api) {
     or sprays 🧴 — whatever it needs. Use the tool buttons (or <kbd>1</kbd>–<kbd>4</kbd>) to force a tool.</p>
     <p><b>Water:</b> the can holds ${canCapacity(state)} pours. Click the <b>fountain</b> to refill.</p>
     <p><b>Flowers:</b> blooming plants are ready to cut — overgrown ones give a bonus flower. Click a
-    <b>lady at the gate</b> to hand over her bouquet; fast service earns bigger tips.</p>
+    <b>lady at the gate</b> to hand over her bouquet; fast service earns bigger tips. No ladies around?
+    Click the <b>gate</b> to sell spare flowers for half price.</p>
     <p><b>Bugs:</b> after a while, bugs show up and eat your plants. Spray them before they multiply!</p>
     <p><b>Away:</b> the garden keeps living while you're gone (capped — nothing dies).
     Use <b>🌙 Log off</b> to pause time instead.</p>
