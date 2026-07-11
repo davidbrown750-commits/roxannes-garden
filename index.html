@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Roxanne's Garden</title>
 <meta name="description" content="Cruise around the garden with Roxanne — water the plants, cut the flowers, and keep the old ladies at the gate smiling.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌷</text></svg>">
@@ -11,7 +11,10 @@
 <body>
 <div id="stage">
   <canvas id="game" width="960" height="600"></canvas>
+</div>
 
+<!-- UI layer: fixed to the viewport, never scaled with the canvas -->
+<div id="ui-layer">
   <!-- HUD -->
   <div id="hud" class="hidden">
     <div class="hud-left">

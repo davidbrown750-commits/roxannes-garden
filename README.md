@@ -52,8 +52,10 @@ timestamped for the away-time fast-forward. Corrupt or old-version saves are
 rejected safely (fresh start) — bump `SAVE_VERSION` and add a migration in
 `deserialize()` when the schema changes.
 
-**Deploy:** push to `main` → GitHub Actions runs the tests; GitHub Pages serves
-the repo root. Pushing is shipping.
+**Deploy:** push to `main` → GitHub Actions runs the tests and, only if green,
+deploys to GitHub Pages. Pushing is shipping. One-time setup on a brand-new
+repo: Settings → Pages → Source = **GitHub Actions** (the first run fails at
+`configure-pages` until that's set — re-run the workflow after).
 
 Design docs: [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md) ·
 [`docs/RUBRIC.md`](docs/RUBRIC.md)

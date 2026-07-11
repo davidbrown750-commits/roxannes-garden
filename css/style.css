@@ -26,9 +26,12 @@ html, body {
 
 .hidden { display: none !important; }
 
-/* ---------- HUD ---------- */
+/* ---------- UI layer: fixed to the viewport, never scaled with the canvas ---------- */
+#ui-layer { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#ui-layer > * { pointer-events: auto; }
+
 #hud {
-  position: absolute; top: 10px; left: 12px; right: 12px;
+  position: fixed; top: 10px; left: 12px; right: 12px;
   display: flex; justify-content: space-between; align-items: flex-start;
   pointer-events: none;
   gap: 8px;
@@ -67,7 +70,7 @@ html, body {
 
 /* ---------- tools ---------- */
 #tools {
-  position: absolute; bottom: 12px; left: 50%;
+  position: fixed; bottom: 12px; left: 50%;
   transform: translateX(-50%);
   display: flex; gap: 6px;
 }
@@ -76,7 +79,7 @@ html, body {
   color: #f3ecd8;
   border: 1px solid rgba(255,255,255,0.22);
   border-radius: 12px;
-  padding: 8px 14px;
+  padding: 11px 16px;
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
@@ -91,7 +94,7 @@ html, body {
 
 /* ---------- tutorial ---------- */
 #tutorial {
-  position: absolute; bottom: 62px; left: 50%;
+  position: fixed; bottom: 72px; left: 50%;
   transform: translateX(-50%);
   max-width: 560px;
   background: rgba(255, 252, 240, 0.96);
@@ -109,7 +112,7 @@ html, body {
 
 /* ---------- toasts ---------- */
 #toasts {
-  position: absolute; top: 56px; left: 50%;
+  position: fixed; top: 56px; left: 50%;
   transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   pointer-events: none;
@@ -130,10 +133,9 @@ html, body {
 
 /* ---------- modal ---------- */
 #overlay {
-  position: absolute; inset: 0;
+  position: fixed; inset: 0;
   background: rgba(15, 22, 12, 0.72);
   display: flex; align-items: center; justify-content: center;
-  border-radius: 14px;
   z-index: 10;
 }
 #modal {
@@ -203,6 +205,14 @@ html, body {
 }
 
 .summary-list { font-size: 16px; line-height: 1.7; margin: 10px 0; }
+
+/* compact HUD on narrow windows — the UI layer never scales with the canvas */
+@media (max-width: 760px) {
+  .chip { font-size: 12px; padding: 4px 9px; }
+  .hud-btn { font-size: 12px; padding: 5px 9px; }
+  .tool-btn { font-size: 12px; padding: 10px 12px; }
+  #tutorial { font-size: 13px; max-width: 92vw; }
+}
 
 kbd {
   background: #e8e0c8;

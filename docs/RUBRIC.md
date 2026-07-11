@@ -33,4 +33,5 @@ iteration: score all four axes → fix the **lowest** axis first → re-score.
 ## Score log
 | Iteration | Gameplay | UX/UI | Platform | Ops | Weakest link fixed |
 |---|---|---|---|---|---|
+| 2 | 7 | 7 | 7 | 8 | Gameplay: caretaker rule for unattended gardens, swarms spread if ignored, quadratic speed-tip, order values shown. Platform: full save normalization (no bricked pages), self-healing render loop, downward-only wilt alarm, ?fresh scratch key, act-state reset on travel. UX: unscaled fixed UI layer, keyboard play (Tab/Enter), walk-target ring, per-frame hover, reduced-motion, can-chip fraction. Ops: job-scoped permissions/concurrency, Pages setup documented. |
 | 1 | 6 | 7 | 6 | 7 | Gameplay: reputation-scaled lady spawns, gate bulk-sell sink, offline lady orders, value-first bouquets, tighter patience, lethal ignored swarms, seeded first bloom. Platform: roundRect polyfill, hidden-tab autosave guard, paused-tab catch-up guard, lady identity tracking, hardened deserialize, HiDPI canvas. UX: weather HUD chip, empty-can reroute, servable bubble tint, persisted mute, aria-live. Ops: CI-gated Pages deploy, LICENSE. |

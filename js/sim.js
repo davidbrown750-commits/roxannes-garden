@@ -192,20 +192,24 @@ export function stepGame(state, dt, opts = {}) {
 
   for (const [lvlStr, garden] of Object.entries(state.gardens)) {
     const lvl = Number(lvlStr);
+    // caretaker rule: a garden you're not standing in (offline OR another level)
+    // gets thirsty but never dies — unlocking gardens must never create a chore-trap
+    const away = offline || lvl !== state.level;
     for (let i = 0; i < garden.plants.length; i++) {
       const p = garden.plants[i];
       if (!p.alive) continue;
       const sp = SPECIES[p.species];
       const stageBefore = plantStage(p);
+      const healthBefore = p.health;
 
-      // rain waters everything for free — but only while you're playing;
-      // offline rain would randomly cancel the come-back-to-a-thirsty-garden hook
-      if (wx.rain && !offline) p.water = Math.min(C.WATER_MAX, p.water + 12 * dt);
+      // rain waters everything for free — but only the garden you're playing in;
+      // elsewhere it would randomly cancel the come-back-to-a-thirsty-garden hook
+      if (wx.rain && !away) p.water = Math.min(C.WATER_MAX, p.water + 12 * dt);
 
       // evaporation
       const evap = C.BASE_EVAP * sp.thirst * (1 + C.SUN_EVAP_BONUS * wx.sun) * diff;
       p.water = Math.max(0, p.water - evap * dt);
-      if (offline && p.water < C.OFFLINE_WATER_FLOOR) p.water = C.OFFLINE_WATER_FLOOR;
+      if (away && p.water < C.OFFLINE_WATER_FLOOR) p.water = C.OFFLINE_WATER_FLOOR;
 
       // health
       if (p.water <= 0) {
@@ -229,13 +233,24 @@ export function stepGame(state, dt, opts = {}) {
       if (p.bugs > 0) {
         p.growth = Math.max(0.05, p.growth - C.BUG_EAT_GROWTH * p.bugs * dt);
         p.bugTimer += dt;
-        if (p.bugTimer >= C.BUG_MULTIPLY_EVERY && p.bugs < C.BUG_MAX) {
-          p.bugs++; p.bugTimer = 0;
-          events.push({ type: 'bugMultiply', level: lvl, plant: i });
+        if (p.bugTimer >= C.BUG_MULTIPLY_EVERY) {
+          p.bugTimer = 0;
+          if (p.bugs < C.BUG_MAX) {
+            p.bugs++;
+            events.push({ type: 'bugMultiply', level: lvl, plant: i });
+          } else if (!away) {
+            // a full swarm sends scouts to a neighbour — delay has a price
+            const free = garden.plants.filter((q) => q.alive && q.bugs === 0 && q.growth > 0.3);
+            if (free.length) {
+              const target = free[Math.floor(rand(state) * free.length) % free.length];
+              target.bugs = 1; target.bugTimer = 0;
+              events.push({ type: 'bugSpread', level: lvl, plant: garden.plants.indexOf(target) });
+            }
+          }
         }
         // a full swarm starts killing the plant — ignoring bugs must cost you
-        // (online only: the nothing-dies-while-away promise still holds)
-        if (!offline && p.bugs >= C.BUG_MAX) {
+        // (only in the garden you're tending: nothing dies while away)
+        if (!away && p.bugs >= C.BUG_MAX) {
           p.health -= C.BUG_SWARM_HEALTH_DRAIN * dt;
           if (p.health <= 0) {
             p.alive = false;
@@ -249,7 +264,8 @@ export function stepGame(state, dt, opts = {}) {
       const stageAfter = plantStage(p);
       if (stageBefore !== 'bloom' && stageAfter === 'bloom') events.push({ type: 'bloom', level: lvl, plant: i });
       if (stageBefore !== 'overgrown' && stageAfter === 'overgrown') events.push({ type: 'overgrown', level: lvl, plant: i });
-      if (p.health < C.WILT_HEALTH && p.health + C.DRY_HEALTH_DRAIN * dt >= C.WILT_HEALTH) {
+      // fire only on the downward crossing — a recovering plant is not news
+      if (healthBefore >= C.WILT_HEALTH && p.health < C.WILT_HEALTH) {
         events.push({ type: 'wilting', level: lvl, plant: i });
       }
     }
@@ -417,7 +433,9 @@ export function serveLady(state, ladyIdx) {
     state.flowers[sp] -= n;
     value += SPECIES[sp].flowerValue * n;
   }
-  const tip = Math.round(value * 0.5 * (lady.patience / lady.patienceMax)); // faster service, bigger tip
+  // quadratic so speed actually differentiates: dawdling costs most of the tip
+  const ratio = Math.max(0, lady.patience / lady.patienceMax);
+  const tip = Math.round(value * 0.6 * ratio * ratio);
   const coins = value + tip;
   const hearts = lady.species === 'any' ? 1 : 2;
   state.coins += coins;
@@ -543,6 +561,8 @@ export function serialize(state, now) {
   return JSON.stringify(state);
 }
 
+const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+
 export function deserialize(json, now) {
   let raw;
   try { raw = JSON.parse(json); } catch { return null; }
@@ -555,6 +575,35 @@ export function deserialize(json, now) {
       if (!p || !SPECIES[p.species] || typeof p.growth !== 'number' || typeof p.water !== 'number') return null;
     }
   }
+  // normalize the rest: a save must load as a playable game or not at all
+  if (!Number.isInteger(raw.level) || raw.level < 0 || raw.level >= LEVELS.length || !raw.gardens[raw.level]) return null;
+  const fresh = createGame(raw.seed | 0, now);
+  raw.stats = { ...fresh.stats, ...(raw.stats && typeof raw.stats === 'object' ? raw.stats : {}) };
+  raw.upgrades = { ...fresh.upgrades, ...(raw.upgrades && typeof raw.upgrades === 'object' ? raw.upgrades : {}) };
+  for (const k of Object.keys(UPGRADES)) {
+    const t = raw.upgrades[k];
+    raw.upgrades[k] = Number.isInteger(t) ? Math.max(0, Math.min(UPGRADES[k].costs.length, t)) : 0;
+  }
+  const savedFlowers = raw.flowers;
+  raw.flowers = {};
+  for (const sp of Object.keys(fresh.flowers)) {
+    raw.flowers[sp] = Math.max(0, num(savedFlowers[sp], 0) | 0);
+  }
+  raw.coins = Math.max(0, num(raw.coins, 0));
+  raw.hearts = Math.max(0, num(raw.hearts, 0));
+  raw.gameTime = Math.max(0, num(raw.gameTime, 0));
+  raw.playSeconds = Math.max(0, num(raw.playSeconds, 0));
+  raw.rngCounter = num(raw.rngCounter, 0) | 0;
+  raw.ladyTimer = num(raw.ladyTimer, 25);
+  raw.sprinklerTimer = num(raw.sprinklerTimer, 0);
+  raw.tutorialStep = num(raw.tutorialStep, 5);
+  raw.savedAt = num(raw.savedAt, now);
+  if (!Array.isArray(raw.unlocked) || raw.unlocked.length !== LEVELS.length) raw.unlocked = fresh.unlocked;
+  raw.unlocked[0] = true;
+  raw.canWater = Math.max(0, Math.min(canCapacity(raw), num(raw.canWater, 0) | 0));
+  raw.ladies = raw.ladies.filter((l) => l && typeof l === 'object'
+    && (l.species === 'any' || SPECIES[l.species])
+    && Number.isFinite(l.count) && Number.isFinite(l.patience) && Number.isFinite(l.patienceMax) && l.patienceMax > 0);
   if (raw.vacationMode) {
     // time was paused while logged off — no fast-forward, garden untouched
     const awaySeconds = Math.round(Math.max(0, (now - raw.savedAt) / 1000));

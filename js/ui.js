@@ -32,7 +32,9 @@ export function updateHUD(state) {
   $('hud-coins').textContent = state.coins;
   $('hud-hearts').textContent = state.hearts;
   const cap = canCapacity(state);
-  $('hud-can').textContent = `${'●'.repeat(state.canWater)}${'○'.repeat(cap - state.canWater)}`;
+  $('hud-can').textContent = cap > 8
+    ? `${state.canWater}/${cap}`
+    : `${'●'.repeat(state.canWater)}${'○'.repeat(cap - state.canWater)}`;
   const basket = Object.entries(state.flowers)
     .filter(([, n]) => n > 0)
     .map(([sp, n]) => `${FLOWER_EMOJI[sp]}${n}`)

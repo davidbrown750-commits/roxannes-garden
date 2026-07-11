@@ -122,8 +122,10 @@ const gameState = () => currentState();
 // Instead of parsing JSON copies (stale), reach the live state via a probe:
 // the save key always holds a recent snapshot after we call the autosave path.
 // For assertions on live behavior we use the canvas handlers + snapshots.
+// ?fresh runs write to the scratch key so debug links can't clobber real saves
+const SAVE_KEY = 'roxannes-garden-save-v1-scratch';
 function snapshot() {
-  const json = storage.get('roxannes-garden-save-v1');
+  const json = storage.get(SAVE_KEY);
   return json ? JSON.parse(json) : null;
 }
 function currentState() { return snapshot(); }
@@ -154,6 +156,7 @@ test('game boots with autostart and the loop runs clean for 10 seconds', () => {
   assert.ok(s.gameTime > 9, `sim advanced (gameTime=${s.gameTime})`);
   assert.equal(s.seed, 77, 'seed honored');
   assert.equal(doc.getElementById('hud').classList.contains('hidden'), false, 'HUD visible');
+  assert.ok(!globalThis.__rgErrors, `no frame errors (saw ${globalThis.__rgErrors ?? 0})`);
 });
 
 test('clicking a plant makes Roxanne walk over and water it', () => {
@@ -242,7 +245,7 @@ test('log off with pause freezes time in the save', () => {
   assert.equal(s.vacationMode, true, 'save is frozen');
   // and coming back: deserialize far in the future — garden untouched
   const later = Date.now() + 12 * 3600 * 1000;
-  const loaded = sim.deserialize(storage.get('roxannes-garden-save-v1'), later);
+  const loaded = sim.deserialize(storage.get(SAVE_KEY), later);
   assert.equal(loaded.summary.paused, true);
   assert.equal(loaded.state.gameTime, s.gameTime, 'no time passed');
   // unfreeze via the modal and keep playing
@@ -256,6 +259,17 @@ test('tool override buttons switch the forced tool without errors', () => {
   for (const b of toolBtns) b.onclick();
   toolBtns[0].onclick(); // back to auto
   frames(30);
+});
+
+test('keyboard play: Tab cycles targets and Enter engages without errors', () => {
+  key('Tab');
+  key('Enter'); // Roxanne walks to the focused plot and acts contextually
+  frames(400);
+  key('Tab'); key('Tab'); key('Enter');
+  frames(400);
+  assert.ok(!globalThis.__rgErrors, 'keyboard path is error-free');
+  saveNow();
+  assert.ok(snapshot(), 'game still saves after keyboard play');
 });
 
 process.on('exit', () => intervals.forEach(clearInterval));

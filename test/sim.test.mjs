@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   C, SPECIES, LEVELS, SAVE_VERSION,
-  createGame, createPlant, stepGame, weatherAt, plantStage,
+  createGame, createPlant, createGarden, stepGame, weatherAt, plantStage,
   waterPlant, refillCan, cutPlant, sprayPlant, replant, serveLady, sellBasket,
   buyUpgrade, unlockLevel, switchLevel, setVacationMode, difficulty,
   fastForward, serialize, deserialize, canCapacity, bugsUnlocked, totalFlowers,
@@ -145,7 +145,7 @@ test('ladies arrive after first cut, can be served (any + specific), tip scales 
   const r = serveLady(s, 0);
   assert.equal(r.ok, true);
   assert.equal(s.flowers.daisy, 8);
-  assert.equal(r.tip, Math.round(SPECIES.daisy.flowerValue * 2 * 0.5), 'full-patience tip is 50%');
+  assert.equal(r.tip, Math.round(SPECIES.daisy.flowerValue * 2 * 0.6), 'full-patience tip is 60%');
   assert.ok(s.coins > coins0 && s.hearts > hearts0);
   assert.equal(s.stats.ladiesServed, 1);
   // insufficient flowers
@@ -348,6 +348,72 @@ test('a full bug swarm kills a plant online, but never offline', () => {
   q.bugs = C.BUG_MAX; q.health = 10;
   fastForward(s2, T0 + 8 * 3600 * 1000);
   assert.equal(q.alive, true);
+});
+
+test('gardens you are not standing in get thirsty but never die (caretaker rule)', () => {
+  const s = freshGame();
+  s.unlocked[1] = true;
+  s.gardens[1] = createGarden(1);
+  s.level = 1; // playing in the backyard; the courtyard is unattended
+  for (const p of s.gardens[0].plants) p.water = 20;
+  runFor(s, 900); // 15 minutes online, no watering anywhere
+  for (const p of s.gardens[0].plants) {
+    assert.equal(p.alive, true, 'unattended garden must not become a death trap');
+    assert.ok(p.water >= C.OFFLINE_WATER_FLOOR - 0.001, 'water floors like offline');
+  }
+});
+
+test('a full swarm spreads to a neighbouring plant if ignored', () => {
+  const s = freshGame(31);
+  const garden = s.gardens[0];
+  garden.plants[0].bugs = C.BUG_MAX;
+  garden.plants[0].bugTimer = C.BUG_MULTIPLY_EVERY - 0.5;
+  garden.plants[0].health = 100;
+  for (const p of garden.plants) { p.water = 100; p.growth = 1.0; }
+  let spread = false;
+  for (let t = 0; t < 5 && !spread; t += 0.5) {
+    const ev = stepGame(s, 0.5);
+    for (const p of garden.plants) { p.water = 100; if (p.bugs) p.health = 100; }
+    if (ev.some((e) => e.type === 'bugSpread')) spread = true;
+  }
+  assert.ok(spread, 'swarm sends scouts');
+  assert.ok(garden.plants.filter((p) => p.bugs > 0).length >= 2, 'a second plant is infested');
+});
+
+test('wilting alarm fires only when health crosses downward', () => {
+  const s = freshGame();
+  const p = s.gardens[0].plants[0];
+  p.health = 52; p.water = 100; // recovering
+  const ev1 = stepGame(s, 1);
+  assert.ok(!ev1.some((e) => e.type === 'wilting'), 'no alarm while healing');
+  const q = s.gardens[0].plants[1];
+  q.health = 55.5; q.water = 0; // declining across the threshold
+  const ev2 = runFor(s, 3);
+  assert.ok(ev2.some((e) => e.type === 'wilting'), 'alarm on the way down');
+});
+
+test('deserialize normalizes weird-but-loadable saves and rejects broken levels', () => {
+  const s = freshGame(41);
+  const base = JSON.parse(serialize(s, T0));
+  // out-of-range level → rejected
+  const badLevel = { ...base, level: 7 };
+  assert.equal(deserialize(JSON.stringify(badLevel), T0 + 1000), null);
+  // missing stats / absurd canWater / corrupt lady → normalized, not crashed
+  const weird = JSON.parse(JSON.stringify(base));
+  delete weird.stats;
+  weird.canWater = 99;
+  weird.coins = 'lots';
+  weird.ladies = [
+    { name: 'Ok', face: 0, species: 'daisy', count: 1, patience: 50, patienceMax: 100 },
+    { name: 'Bad', face: 0, species: 'triffid', count: 1, patience: 50, patienceMax: 100 },
+    null,
+  ];
+  const loaded = deserialize(JSON.stringify(weird), T0 + 1000);
+  assert.ok(loaded, 'weird save still loads');
+  assert.equal(typeof loaded.state.stats.flowersCut, 'number');
+  assert.ok(loaded.state.canWater <= canCapacity(loaded.state));
+  assert.equal(loaded.state.coins, 0, 'non-numeric coins defaulted');
+  assert.equal(loaded.state.ladies.length, 1, 'corrupt ladies dropped');
 });
 
 test('a save with a corrupted plant is rejected instead of crashing', () => {

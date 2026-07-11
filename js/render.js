@@ -31,9 +31,15 @@ export function spawnText(view, x, y, text, color = '#fff') {
   view.texts.push({ x, y, text, color, age: 0, life: 1.4 });
 }
 
+// destination / focus marker: an expanding fading ring
+export function spawnRing(view, x, y) {
+  view.particles.push({ type: 'ring', x, y, vx: 0, vy: 0, life: 0.45, age: 0 });
+}
+
 function stepParticles(view, dt) {
   for (const p of view.particles) {
-    p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 220 * dt;
+    p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.type !== 'ring') p.vy += 220 * dt;
   }
   view.particles = view.particles.filter((p) => p.age < p.life);
   for (const t of view.texts) { t.age += dt; t.y -= 26 * dt; }
@@ -70,6 +76,9 @@ function drawParticles(ctx, view) {
       ctx.bezierCurveTo(p.x - s * 1.4, p.y - s * 0.4, p.x - s * 0.5, p.y - s * 1.4, p.x, p.y - s * 0.4);
       ctx.bezierCurveTo(p.x + s * 0.5, p.y - s * 1.4, p.x + s * 1.4, p.y - s * 0.4, p.x, p.y + s);
       ctx.fill();
+    } else if (p.type === 'ring') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, 8 + (1 - k) * 26, (8 + (1 - k) * 26) * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
     } else { // poof
       ctx.fillStyle = p.color || 'rgba(160,160,160,0.9)';
       ctx.beginPath(); ctx.arc(p.x, p.y, 5 * (1 - k) + 2, 0, Math.PI * 2); ctx.fill();
@@ -93,19 +102,21 @@ export function render(ctx, state, view, rox, dt) {
   view.t += dt;
   stepParticles(view, dt);
   const wx = weatherAt(state.seed, state.gameTime);
+  // prefers-reduced-motion freezes decorative animation; feedback fx stay
+  const ta = view.reduceMotion ? 0 : view.t;
 
-  drawSky(ctx, wx, view.t, state.level);
+  drawSky(ctx, wx, ta, state.level);
   drawGround(ctx, state.level);
-  drawBackdrop(ctx, state.level, view.t);
+  drawBackdrop(ctx, state.level, ta);
   drawGate(ctx);
-  drawFountain(ctx, view.t);
+  drawFountain(ctx, ta);
 
   // ladies queue (behind plants, at left)
   state.ladies.forEach((lady, i) => {
     const servable = lady.species === 'any'
       ? totalFlowers(state) >= lady.count
       : state.flowers[lady.species] >= lady.count;
-    drawLady(ctx, lady, i, view.t, view.hover?.kind === 'lady' && view.hover.idx === i, servable);
+    drawLady(ctx, lady, i, ta, view.hover?.kind === 'lady' && view.hover.idx === i, servable);
   });
 
   // plants + Roxanne, y-sorted for depth
@@ -380,7 +391,7 @@ function drawFountain(ctx, t) {
 // ---------------- plants ----------------
 export function drawPlant(ctx, p, pos, view, idx) {
   const { x, y } = pos;
-  const t = view.t;
+  const t = view.reduceMotion ? 0 : view.t;
   const stage = plantStage(p);
   const colors = FLOWER_COLORS[p.species];
   const thirsty = p.water < C.WATER_DROOP;
@@ -612,10 +623,11 @@ export function drawLady(ctx, lady, i, t, hovered, servable = true) {
   ctx.beginPath(); ctx.arc(0, -43, 13, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke();
 
   // order bubble — green tint when the basket can fill it, red when it can't
-  const bw = 46, bx = 20, by = -66;
+  const specific = lady.species !== 'any';
+  const bw = 46, bx = 20, by = -66, bh = specific ? 37 : 26;
   ctx.fillStyle = hovered ? '#fff8e0' : servable ? 'rgba(232,248,224,0.96)' : 'rgba(250,228,228,0.94)';
   ctx.strokeStyle = servable ? 'rgba(90,140,60,0.55)' : 'rgba(170,80,70,0.5)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, 26, 8); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(bx + 4, by + 20); ctx.lineTo(bx - 5, by + 30); ctx.lineTo(bx + 12, by + 26); ctx.closePath(); ctx.fill();
   if (lady.species === 'any') {
     drawFlowerHead(ctx, bx + 12, by + 13, 'daisy', 0.6, FLOWER_COLORS.daisy, t);
@@ -625,5 +637,11 @@ export function drawLady(ctx, lady, i, t, hovered, servable = true) {
   ctx.fillStyle = '#3a2e20';
   ctx.font = 'bold 13px "Trebuchet MS", sans-serif';
   ctx.fillText(`×${lady.count}`, bx + 24, by + 18);
+  if (specific) {
+    // show what a picky order is worth so serving becomes a priority decision
+    ctx.font = 'bold 10px "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#8a6a30';
+    ctx.fillText(`≈${SPECIES[lady.species].flowerValue * lady.count}c`, bx + 8, by + 31);
+  }
   ctx.restore();
 }

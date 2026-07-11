@@ -7,11 +7,14 @@ import {
   serialize, deserialize, canCapacity, totalFlowers, SPECIES, LEVELS, C,
 } from './sim.js';
 import { W, H, plotPositions, fountainPos, gatePos, ladyPos, dist, REACH, clampWalk } from './layout.js';
-import { render, makeView, spawnBurst, spawnText, FLOWER_COLORS } from './render.js';
+import { render, makeView, spawnBurst, spawnText, spawnRing, FLOWER_COLORS } from './render.js';
 import * as UI from './ui.js';
 import { sfx, setMuted, isMuted } from './audio.js';
 
-const SAVE_KEY = 'roxannes-garden-save-v1';
+// Test/debug flags: ?fresh (ignore save) ?seed=N (deterministic) ?autostart (skip modals)
+const params = new URLSearchParams(location.search);
+// ?fresh plays on a scratch key so a shared debug link never clobbers a real garden
+const SAVE_KEY = params.has('fresh') ? 'roxannes-garden-save-v1-scratch' : 'roxannes-garden-save-v1';
 
 // roundRect shipped in Safari 16 / Chrome 99 / Firefox 112 — polyfill so one
 // missing method can't freeze the render loop on frame 1
@@ -45,6 +48,9 @@ let actTimer = 0;            // little animation delay before an action lands
 let actFn = null;
 let forcedTool = 'auto';
 let pointerDown = false;
+let lastPointer = null;      // hover recomputes each frame, not only on pointermove
+let kbFocus = null;          // keyboard-selected target (Tab/Enter play)
+let kbIdx = -1;
 let hiddenAt = 0;
 let prevRain = false;
 let lastHud = 0;
@@ -53,9 +59,6 @@ let firstBugSeen = false;
 let wiltToastAt = -99;
 
 // ---------------- boot ----------------
-// Test/debug flags: ?fresh (ignore save) ?seed=N (deterministic) ?autostart (skip modals)
-const params = new URLSearchParams(location.search);
-
 function boot() {
   let saved = null;
   try { saved = params.has('fresh') ? null : localStorage.getItem(SAVE_KEY); }
@@ -136,9 +139,15 @@ const api = {
   },
 };
 
+const REDUCE_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+view.reduceMotion = REDUCE_MOTION;
+
 function resetRoxanne() {
-  rox.x = 480; rox.y = 420; rox.target = null; pending = null; actFn = null;
+  rox.x = 480; rox.y = 420; rox.target = null; pending = null;
+  actFn = null; actTimer = 0; rox.acting = false;
+  kbFocus = null; kbIdx = -1;
   view = makeView();
+  view.reduceMotion = REDUCE_MOTION;
 }
 
 function save() {
@@ -202,11 +211,8 @@ function hitTest(p) {
   return best;
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  if (!running || UI.isModalOpen()) return;
-  pointerDown = true;
-  const p = canvasPoint(e);
-  let hit = hitTest(p);
+// walk to a target and queue the right action there (shared by pointer + keyboard)
+function engage(hit) {
   // no walk-then-fail: an empty can means the trip should go to the fountain
   if (hit?.kind === 'plant' && state.canWater === 0) {
     const plant = state.gardens[state.level].plants[hit.idx];
@@ -220,21 +226,43 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   // remember the lady herself, not her spot in a queue that can shift
   if (hit?.kind === 'lady') hit = { kind: 'lady', lady: state.ladies[hit.idx] };
-  if (hit) {
-    pending = hit;
-    const tp = pendingTargetPos(hit);
-    rox.target = clampWalk({ x: tp.x + (rox.x < tp.x ? -34 : 34), y: tp.y + 14 });
-  } else {
+  if (!hit) return false;
+  pending = hit;
+  const tp = pendingTargetPos(hit);
+  rox.target = clampWalk({ x: tp.x + (rox.x < tp.x ? -34 : 34), y: tp.y + 14 });
+  return true;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!running || UI.isModalOpen()) return;
+  pointerDown = true;
+  kbFocus = null;
+  const p = canvasPoint(e);
+  if (!engage(hitTest(p))) {
     pending = null;
     rox.target = clampWalk(p);
+    spawnRing(view, rox.target.x, rox.target.y); // destination feedback
   }
 });
 canvas.addEventListener('pointermove', (e) => {
-  const p = canvasPoint(e);
-  view.hover = hitTest(p);
-  canvas.style.cursor = view.hover ? 'pointer' : 'crosshair';
-  if (pointerDown && !pending) rox.target = clampWalk(p); // drag to cruise around
+  lastPointer = canvasPoint(e);
+  kbFocus = null;
+  if (pointerDown && !pending) rox.target = clampWalk(lastPointer); // drag to cruise around
 });
+
+// keyboard play: Tab cycles plants → fountain → gate → ladies, Enter acts
+function cycleTarget(dir) {
+  const plots = plotPositions(state.level);
+  const targets = [
+    ...plots.map((pp, i) => ({ kind: 'plant', idx: i, x: pp.x, y: pp.y })),
+    { kind: 'fountain', ...fountainPos() },
+    { kind: 'gate', ...gatePos() },
+    ...state.ladies.map((l, i) => ({ kind: 'lady', idx: i, ...ladyPos(i) })),
+  ];
+  kbIdx = ((kbIdx + dir) % targets.length + targets.length) % targets.length;
+  kbFocus = targets[kbIdx];
+  spawnRing(view, kbFocus.x, kbFocus.y); // visible focus feedback on canvas
+}
 window.addEventListener('pointerup', () => { pointerDown = false; });
 
 function pendingTargetPos(pend) {
@@ -405,12 +433,35 @@ function tutorialText() {
 let tutorialDoneTimer = 0;
 
 // ---------------- main loop ----------------
+// the loop self-heals: one bad frame must never freeze the game, and a save
+// that poisons every frame gets cleared so a reload recovers
 let lastT = 0;
+let frameErrors = 0;
 function frame(now) {
+  try {
+    frameTick(now);
+    frameErrors = 0;
+  } catch (err) {
+    frameErrors++;
+    window.__rgErrors = (window.__rgErrors || 0) + 1;
+    console.error('frame failed', err);
+    if (frameErrors > 120) { // ~2s continuously broken — assume a poisoned save
+      try { localStorage.removeItem(SAVE_KEY); } catch { /* storage blocked */ }
+      location.reload();
+      return;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+function frameTick(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000 || 0.016);
   lastT = now;
 
   if (running && !UI.isModalOpen()) {
+    // hover tracks the world even when the pointer sits still
+    view.hover = kbFocus ?? (lastPointer ? hitTest(lastPointer) : null);
+    canvas.style.cursor = view.hover ? 'pointer' : 'crosshair';
     const events = stepGame(state, dt);
     handleEvents(events);
 
@@ -452,7 +503,6 @@ function frame(now) {
   }
 
   render(ctx, state, view, rox, dt);
-  requestAnimationFrame(frame);
 }
 
 // ---------------- buttons & keys ----------------
@@ -480,7 +530,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (UI.isModalOpen()) return;
   const tools = { 1: 'auto', 2: 'can', 3: 'shears', 4: 'spray' };
-  if (tools[e.key]) { forcedTool = tools[e.key]; UI.setToolButtons(forcedTool); }
+  if (e.key === 'Tab' && started) { e.preventDefault?.(); cycleTarget(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Enter' && kbFocus) { engage({ kind: kbFocus.kind, idx: kbFocus.idx }); }
+  else if (tools[e.key]) { forcedTool = tools[e.key]; UI.setToolButtons(forcedTool); }
   else if (e.key === 'p' || e.key === 'P') { running = false; UI.showPause(api); }
   else if (e.key === 'm' || e.key === 'M') document.getElementById('btn-sound').click();
   else if (e.key === 'u' || e.key === 'U') { running = false; UI.showShop(state, api); }
