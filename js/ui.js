@@ -23,6 +23,7 @@ const FLOWER_EMOJI = { daisy: '🌼', tulip: '🌷', rose: '🌹', sunflower: '�
 const WEATHER_EMOJI = { sunny: '☀️', partly: '⛅', cloudy: '☁️', rain: '🌧' };
 
 let lastCoins = -1;
+let lastHearts = -1;
 export function updateHUD(state) {
   $('hud-level').textContent = LEVELS[state.level].name;
   // weather silently doubles evaporation — players need to see it to plan
@@ -44,7 +45,12 @@ export function updateHUD(state) {
     const chip = $('hud-coins').parentElement;
     chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash');
   }
+  if (state.hearts !== lastHearts && lastHearts >= 0) {
+    const chip = $('hud-hearts').parentElement;
+    chip.classList.remove('flash'); void chip.offsetWidth; chip.classList.add('flash');
+  }
   lastCoins = state.coins;
+  lastHearts = state.hearts;
 }
 
 export function setToolButtons(tool) {
@@ -58,6 +64,8 @@ export function closeModal() { $('overlay').classList.add('hidden'); }
 function openModal(html) {
   $('modal').innerHTML = html;
   $('overlay').classList.remove('hidden');
+  // move focus into the dialog so keyboard users land on the primary action
+  $('modal').querySelector?.('.modal-btn')?.focus?.();
 }
 
 export function showWelcome(api) {
@@ -163,7 +171,9 @@ export function showHelp(state, api) {
     <p><b>Bugs:</b> after a while, bugs show up and eat your plants. Spray them before they multiply!</p>
     <p><b>Away:</b> the garden keeps living while you're gone (capped — nothing dies).
     Use <b>🌙 Log off</b> to pause time instead.</p>
-    <p><b>Keys:</b> <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>U</kbd> shop · <kbd>G</kbd> gardens · <kbd>H</kbd> help</p>
+    <p><b>Keys:</b> <kbd>Tab</kbd>/<kbd>Enter</kbd> pick a target &amp; act (full keyboard play) ·
+    <kbd>1</kbd>–<kbd>4</kbd> tools · <kbd>P</kbd> pause · <kbd>L</kbd> log off · <kbd>M</kbd> mute ·
+    <kbd>U</kbd> shop · <kbd>G</kbd> gardens · <kbd>H</kbd> help · <kbd>Esc</kbd> close</p>
     <button class="modal-btn" id="m-close">Back to the garden</button>
   `);
   $('m-close').onclick = () => { closeModal(); api.resume(); };

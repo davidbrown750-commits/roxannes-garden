@@ -416,6 +416,48 @@ test('deserialize normalizes weird-but-loadable saves and rejects broken levels'
   assert.equal(loaded.state.ladies.length, 1, 'corrupt ladies dropped');
 });
 
+test('"any" orders never raid stock a queued picky lady is waiting for', () => {
+  const s = freshGame();
+  s.flowers.rose = 3; s.flowers.daisy = 5;
+  s.ladies.push({ name: 'A', face: 0, species: 'rose', count: 3, patience: 60, patienceMax: 100 });
+  s.ladies.push({ name: 'B', face: 0, species: 'any', count: 4, patience: 60, patienceMax: 100 });
+  const r = serveLady(s, 1);
+  assert.equal(r.ok, true);
+  assert.equal(s.flowers.rose, 3, 'reserved roses untouched');
+  assert.equal(s.flowers.daisy, 1, 'paid from spare daisies');
+});
+
+test('gate selling keeps reserved stock; abandoning ladies by travel costs hearts', () => {
+  const s = freshGame();
+  s.hearts = 5;
+  s.flowers.rose = 3; s.flowers.daisy = 2;
+  s.ladies.push({ name: 'A', face: 0, species: 'rose', count: 3, patience: 60, patienceMax: 100 });
+  const r = sellBasket(s);
+  assert.equal(r.ok, true);
+  assert.equal(r.count, 2, 'only the spare daisies sold');
+  assert.equal(s.flowers.rose, 3, 'her roses stay in the basket');
+  s.unlocked[1] = true; s.gardens[1] = createGarden(1);
+  const t = switchLevel(s, 1);
+  assert.equal(t.abandoned, 1);
+  assert.equal(s.hearts, 4, 'walking out on a lady costs a heart');
+});
+
+test('deserialize clamps hostile plant numbers instead of hanging', () => {
+  const s = freshGame();
+  const raw = JSON.parse(serialize(s, T0));
+  raw.gardens[0].plants[0].bugs = 1e9;
+  raw.gardens[0].plants[1].water = 'soggy';
+  raw.gardens[0].plants[2].growth = -50;
+  raw.unlocked = [true, true, true, true]; // unlocked but gardens missing
+  const loaded = deserialize(JSON.stringify(raw), T0 + 1000);
+  assert.ok(loaded);
+  const g = loaded.state.gardens[0];
+  assert.ok(g.plants[0].bugs <= C.BUG_MAX);
+  assert.ok(g.plants[1].water >= 0 && g.plants[1].water <= C.WATER_MAX);
+  assert.ok(g.plants[2].growth >= 0);
+  assert.equal(loaded.state.unlocked[1], false, 'unlocked without a garden is re-locked');
+});
+
 test('a save with a corrupted plant is rejected instead of crashing', () => {
   const s = freshGame();
   const json = serialize(s, T0);

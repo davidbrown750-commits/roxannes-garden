@@ -116,7 +116,10 @@ const api = {
   },
   travel(lvl) {
     const r = switchLevel(state, lvl);
-    if (r.ok) { sfx.click(); resetRoxanne(); UI.closeModal(); api.resume(); }
+    if (r.ok) {
+      sfx.click(); resetRoxanne(); UI.closeModal(); api.resume();
+      if (r.abandoned > 0) UI.toast(`💔 ${r.abandoned} waiting lad${r.abandoned > 1 ? 'ies' : 'y'} left disappointed…`, 'bad');
+    }
     UI.updateHUD(state);
   },
   logoffFrozen() {
@@ -146,6 +149,7 @@ function resetRoxanne() {
   rox.x = 480; rox.y = 420; rox.target = null; pending = null;
   actFn = null; actTimer = 0; rox.acting = false;
   kbFocus = null; kbIdx = -1;
+  wiltToastAt = -99; // view.t restarts at 0 — a stale stamp would mute alarms
   view = makeView();
   view.reduceMotion = REDUCE_MOTION;
 }
@@ -179,8 +183,10 @@ window.addEventListener('pagehide', save);
 
 // ---------------- canvas scaling ----------------
 function fit() {
-  const s = Math.min(window.innerWidth / (W + 16), window.innerHeight / (H + 16));
-  document.getElementById('stage').style.transform = `translate(-50%, -50%) scale(${s})`;
+  // reserve room for the fixed HUD (top) and tool bar (bottom) so they never
+  // sit on top of the bottom plot row at small window sizes
+  const s = Math.min(window.innerWidth / (W + 16), (window.innerHeight - 112) / H);
+  document.getElementById('stage').style.transform = `translate(-50%, -50%) scale(${Math.max(0.2, s)})`;
 }
 window.addEventListener('resize', fit);
 fit();
@@ -257,7 +263,7 @@ function cycleTarget(dir) {
     ...plots.map((pp, i) => ({ kind: 'plant', idx: i, x: pp.x, y: pp.y })),
     { kind: 'fountain', ...fountainPos() },
     { kind: 'gate', ...gatePos() },
-    ...state.ladies.map((l, i) => ({ kind: 'lady', idx: i, ...ladyPos(i) })),
+    ...state.ladies.map((l, i) => ({ kind: 'lady', idx: i, lady: l, ...ladyPos(i) })),
   ];
   kbIdx = ((kbIdx + dir) % targets.length + targets.length) % targets.length;
   kbFocus = targets[kbIdx];
@@ -290,11 +296,7 @@ function arriveAndAct() {
   });
 
   if (pend.kind === 'gate') return queueAct('basket', () => {
-    if (state.ladies.length > 0) {
-      UI.toast('👵 The ladies are waiting — click one to hand over her bouquet');
-      return;
-    }
-    const r = sellBasket(state);
+    const r = sellBasket(state); // reserves what queued ladies are waiting for
     if (r.ok) {
       sfx.coin();
       const gp = gatePos();
@@ -531,8 +533,16 @@ window.addEventListener('keydown', (e) => {
   if (UI.isModalOpen()) return;
   const tools = { 1: 'auto', 2: 'can', 3: 'shears', 4: 'spray' };
   if (e.key === 'Tab' && started) { e.preventDefault?.(); cycleTarget(e.shiftKey ? -1 : 1); }
-  else if (e.key === 'Enter' && kbFocus) { engage({ kind: kbFocus.kind, idx: kbFocus.idx }); }
+  else if (e.key === 'Enter' && kbFocus) {
+    const hit = { kind: kbFocus.kind, idx: kbFocus.idx };
+    if (kbFocus.kind === 'lady') {
+      hit.idx = state.ladies.indexOf(kbFocus.lady); // queue may have shifted
+      if (hit.idx < 0) { kbFocus = null; return; }
+    }
+    engage(hit);
+  }
   else if (tools[e.key]) { forcedTool = tools[e.key]; UI.setToolButtons(forcedTool); }
+  else if (e.key === 'l' || e.key === 'L') { running = false; UI.showLogoff(api); }
   else if (e.key === 'p' || e.key === 'P') { running = false; UI.showPause(api); }
   else if (e.key === 'm' || e.key === 'M') document.getElementById('btn-sound').click();
   else if (e.key === 'u' || e.key === 'U') { running = false; UI.showShop(state, api); }

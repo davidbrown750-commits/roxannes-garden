@@ -47,7 +47,7 @@ export const C = {
 export const UPGRADES = {
   can:   { label: 'Bigger watering can', costs: [30, 80, 200],  desc: 'Carry more pours per refill' },
   shoes: { label: 'Speedy shoes',        costs: [40, 100, 240], desc: 'Roxanne walks faster' },
-  spray: { label: 'Stronger spray',      costs: [50, 140],      desc: 'Pesticide clears bugs nearby too' },
+  spray: { label: 'Stronger spray',      costs: [50, 140],      desc: 'Also clears the two worst other infestations' },
   sprinkler: { label: 'Sprinkler',       costs: [320],          desc: 'Auto-waters one dry plant every 20s' },
 };
 
@@ -336,9 +336,18 @@ function stepLadies(state, dt, events) {
 }
 
 function makeLady(state) {
-  const grown = LEVELS[state.level].mix;
+  const grown = [...new Set(LEVELS[state.level].mix)];
   const wantsSpecific = state.level >= 1 && rand(state) < 0.35 + 0.15 * state.level;
-  const species = wantsSpecific ? pick(state, grown) : 'any';
+  let species = 'any';
+  if (wantsSpecific) {
+    // picky orders lean toward what's in the basket or blooming right now —
+    // a rose demand with no roses anywhere reads as unfair, not challenging
+    const stocked = grown.filter((sp) => state.flowers[sp] > 0);
+    const blooming = grown.filter((sp) => state.gardens[state.level].plants.some(
+      (p) => p.species === sp && p.alive && p.growth >= C.BLOOM_AT));
+    const pool = [...stocked, ...blooming];
+    species = pool.length ? pick(state, pool) : pick(state, grown);
+  }
   const count = 1 + Math.floor(rand(state) * (2 + state.level));
   const patienceMax = randRange(state, C.LADY_PATIENCE);
   return {
@@ -386,10 +395,14 @@ export function sprayPlant(state, level, idx) {
   if (!p || p.bugs === 0) return { ok: false, reason: 'no bugs here' };
   let cleared = p.bugs;
   p.bugs = 0; p.bugTimer = 0;
-  if (state.upgrades.spray >= 2) { // strongest spray clears neighbours too
-    for (const q of garden.plants) {
-      if (q !== p && q.bugs > 0) { cleared += q.bugs; q.bugs = 0; q.bugTimer = 0; }
-    }
+  if (state.upgrades.spray >= 2) {
+    // strongest spray also hits the two worst other infestations — helpful,
+    // but never a whole-garden reset that would end bug triage forever
+    const worst = garden.plants
+      .filter((q) => q !== p && q.bugs > 0)
+      .sort((a, b) => b.bugs - a.bugs)
+      .slice(0, 2);
+    for (const q of worst) { cleared += q.bugs; q.bugs = 0; q.bugTimer = 0; }
   }
   state.stats.bugsSprayed += cleared;
   return { ok: true, cleared };
@@ -414,12 +427,25 @@ export function serveLady(state, ladyIdx) {
   if (lady.species === 'any') {
     let remaining = need;
     // most valuable flowers first — an "any" bouquet should never silently
-    // pay out in daisies while roses sit in the basket
+    // pay out in daisies while roses sit in the basket…
     const byValue = Object.keys(state.flowers)
       .sort((a, b) => SPECIES[b].flowerValue - SPECIES[a].flowerValue);
-    for (const sp of byValue) {
-      const take = Math.min(remaining, state.flowers[sp]);
-      if (take > 0) { bouquet[sp] = take; remaining -= take; }
+    // …but never raid stock another queued lady is explicitly waiting for
+    const reserved = {};
+    for (const other of state.ladies) {
+      if (other !== lady && other.species !== 'any') {
+        reserved[other.species] = (reserved[other.species] || 0) + other.count;
+      }
+    }
+    for (const pass of ['spare', 'reserved']) {
+      for (const sp of byValue) {
+        const held = pass === 'spare'
+          ? Math.max(0, state.flowers[sp] - (bouquet[sp] || 0) - (reserved[sp] || 0))
+          : state.flowers[sp] - (bouquet[sp] || 0);
+        const take = Math.min(remaining, held);
+        if (take > 0) { bouquet[sp] = (bouquet[sp] || 0) + take; remaining -= take; }
+      }
+      if (remaining === 0) break;
     }
     if (remaining > 0) return { ok: false, reason: `need ${need} flowers (any kind)` };
   } else {
@@ -446,16 +472,22 @@ export function serveLady(state, ladyIdx) {
   return { ok: true, coins, tip, hearts, name: lady.name, line: pick(state, LADY_THANKS) };
 }
 
-// Bulk-sell the whole basket at the gate for half value — surplus flowers
-// always convert to coins, so cutting is never busywork.
+// Bulk-sell the basket at the gate for half value — surplus flowers always
+// convert to coins, so cutting is never busywork. Stock that queued ladies
+// are explicitly waiting for stays in the basket.
 export function sellBasket(state) {
+  const reserved = {};
+  for (const lady of state.ladies) {
+    if (lady.species !== 'any') reserved[lady.species] = (reserved[lady.species] || 0) + lady.count;
+  }
   let value = 0, count = 0;
   for (const [sp, n] of Object.entries(state.flowers)) {
-    value += SPECIES[sp].flowerValue * n;
-    count += n;
-    state.flowers[sp] = 0;
+    const sellable = Math.max(0, n - (reserved[sp] || 0));
+    value += SPECIES[sp].flowerValue * sellable;
+    count += sellable;
+    state.flowers[sp] = n - sellable;
   }
-  if (count === 0) return { ok: false, reason: 'basket is empty' };
+  if (count === 0) return { ok: false, reason: totalFlowers(state) > 0 ? 'the rest is spoken for' : 'basket is empty' };
   const coins = Math.max(1, Math.floor(value * C.SELL_RATE));
   state.coins += coins;
   state.stats.coinsEarned += coins;
@@ -490,10 +522,17 @@ export function unlockLevel(state, lvl) {
 
 export function switchLevel(state, lvl) {
   if (!state.unlocked[lvl]) return { ok: false, reason: 'locked' };
+  if (lvl === state.level) return { ok: false, reason: 'already here' };
+  // walking out on waiting ladies costs reputation — travel is a decision
+  const abandoned = state.ladies.length;
+  if (abandoned > 0) {
+    state.hearts = Math.max(0, state.hearts - abandoned);
+    state.stats.ladiesLost += abandoned;
+  }
   state.level = lvl;
   state.ladies = []; // ladies queue at the garden you're in
   state.ladyTimer = Math.min(state.ladyTimer, 20);
-  return { ok: true };
+  return { ok: true, abandoned };
 }
 
 // Pause time while logged off: with vacation mode on, the garden is frozen
@@ -569,11 +608,22 @@ export function deserialize(json, now) {
   if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) return null;
   // sanity: required shape and valid plants, else treat as corrupt
   if (!raw.gardens || !raw.flowers || typeof raw.seed !== 'number' || !Array.isArray(raw.ladies)) return null;
-  for (const g of Object.values(raw.gardens)) {
+  for (const k of Object.keys(raw.gardens)) {
+    if (!(Number(k) >= 0 && Number(k) < LEVELS.length)) { delete raw.gardens[k]; continue; }
+    const g = raw.gardens[k];
     if (!g || !Array.isArray(g.plants)) return null;
+    // clamp every plant field — NaN/1e9 in a tampered save must not hang the tab
+    g.plants = g.plants.slice(0, LEVELS[k].plots);
     for (const p of g.plants) {
-      if (!p || !SPECIES[p.species] || typeof p.growth !== 'number' || typeof p.water !== 'number') return null;
+      if (!p || !SPECIES[p.species]) return null;
+      p.growth = Math.max(0, Math.min(C.GROWTH_CAP, num(p.growth, 0.05)));
+      p.water = Math.max(0, Math.min(C.WATER_MAX, num(p.water, 50)));
+      p.health = Math.max(0, Math.min(C.HEALTH_MAX, num(p.health, C.HEALTH_MAX)));
+      p.bugs = Math.max(0, Math.min(C.BUG_MAX, num(p.bugs, 0) | 0));
+      p.bugTimer = Math.max(0, num(p.bugTimer, 0));
+      p.alive = p.alive !== false;
     }
+    while (g.plants.length < LEVELS[k].plots) g.plants.push(createPlant(LEVELS[k].mix[g.plants.length]));
   }
   // normalize the rest: a save must load as a playable game or not at all
   if (!Number.isInteger(raw.level) || raw.level < 0 || raw.level >= LEVELS.length || !raw.gardens[raw.level]) return null;
@@ -599,11 +649,16 @@ export function deserialize(json, now) {
   raw.tutorialStep = num(raw.tutorialStep, 5);
   raw.savedAt = num(raw.savedAt, now);
   if (!Array.isArray(raw.unlocked) || raw.unlocked.length !== LEVELS.length) raw.unlocked = fresh.unlocked;
+  for (let i = 1; i < LEVELS.length; i++) raw.unlocked[i] = !!raw.unlocked[i] && !!raw.gardens[i];
   raw.unlocked[0] = true;
   raw.canWater = Math.max(0, Math.min(canCapacity(raw), num(raw.canWater, 0) | 0));
   raw.ladies = raw.ladies.filter((l) => l && typeof l === 'object'
     && (l.species === 'any' || SPECIES[l.species])
     && Number.isFinite(l.count) && Number.isFinite(l.patience) && Number.isFinite(l.patienceMax) && l.patienceMax > 0);
+  for (const l of raw.ladies) {
+    l.count = Math.max(1, Math.min(6, l.count | 0));
+    l.patience = Math.min(l.patience, l.patienceMax);
+  }
   if (raw.vacationMode) {
     // time was paused while logged off — no fast-forward, garden untouched
     const awaySeconds = Math.round(Math.max(0, (now - raw.savedAt) / 1000));

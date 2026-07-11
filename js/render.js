@@ -127,6 +127,15 @@ export function render(ctx, state, view, rox, dt) {
   drawables.push({ y: rox.y, draw: () => drawRoxanne(ctx, rox.x, rox.y, rox) });
   drawables.sort((a, b) => a.y - b.y).forEach((d) => d.draw());
 
+  // persistent focus/hover ring for targets without their own highlight
+  if (view.hover && (view.hover.kind === 'fountain' || view.hover.kind === 'gate')) {
+    const pos = view.hover.kind === 'fountain' ? fountainPos() : gatePos();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.ellipse(pos.x, pos.y + 14, 50, 20, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   if (wx.rain) drawRain(ctx, view.t);
   drawParticles(ctx, view);
 }
