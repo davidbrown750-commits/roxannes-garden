@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Roxanne's Garden</title>
+<meta name="description" content="Cruise around the garden with Roxanne — water the plants, cut the flowers, and keep the old ladies at the gate smiling.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌷</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="960" height="600"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-left">
+      <div class="chip" id="chip-level" title="Current garden">🏡 <span id="hud-level">Small Courtyard</span></div>
+      <div class="chip" title="Coins — earned by delivering flowers">🪙 <span id="hud-coins">0</span></div>
+      <div class="chip" title="Hearts — reputation with the ladies">💗 <span id="hud-hearts">0</span></div>
+      <div class="chip" id="chip-can" title="Watering can — refill at the fountain">💧 <span id="hud-can"></span></div>
+      <div class="chip" id="chip-flowers" title="Flower basket">🧺 <span id="hud-flowers">—</span></div>
+    </div>
+    <div class="hud-right">
+      <button class="hud-btn" id="btn-shop" title="Upgrades (U)">🛠 Shop</button>
+      <button class="hud-btn" id="btn-gardens" title="Travel between gardens (G)">🗺 Gardens</button>
+      <button class="hud-btn" id="btn-pause" title="Pause (P)">⏸</button>
+      <button class="hud-btn" id="btn-logoff" title="Pause time & log off">🌙 Log off</button>
+      <button class="hud-btn" id="btn-sound" title="Sound (M)">🔊</button>
+      <button class="hud-btn" id="btn-help" title="How to play (H)">?</button>
+    </div>
+  </div>
+
+  <!-- tool override -->
+  <div id="tools" class="hidden">
+    <button class="tool-btn active" data-tool="auto" title="Roxanne picks the right tool (1)">✨ Auto</button>
+    <button class="tool-btn" data-tool="can" title="Watering can (2)">🚿 Water</button>
+    <button class="tool-btn" data-tool="shears" title="Shears (3)">✂️ Cut</button>
+    <button class="tool-btn" data-tool="spray" title="Pesticide spray (4)">🧴 Spray</button>
+  </div>
+
+  <div id="tutorial" class="hidden"></div>
+  <div id="toasts"></div>
+
+  <!-- modals -->
+  <div id="overlay" class="hidden">
+    <div id="modal"></div>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

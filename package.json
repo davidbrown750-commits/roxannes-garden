@@ -1,0 +1,11 @@
+{
+  "name": "roxannes-garden",
+  "version": "1.0.0",
+  "description": "A real-time gardening game — cruise around with Roxanne, water the plants, cut flowers for the old ladies at the gate.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/sim.test.mjs test/smoke.test.mjs",
+    "start": "python3 -m http.server 8765"
+  },
+  "license": "MIT"
+}

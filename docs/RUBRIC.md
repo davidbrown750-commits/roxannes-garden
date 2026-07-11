@@ -1,0 +1,35 @@
+# Ship Rubric — every axis must score ≥ 8/10
+
+Scored 0–10 against how an enterprise-grade casual game would do it. Each loop
+iteration: score all four axes → fix the **lowest** axis first → re-score.
+
+## 1. Gameplay / Fun
+- Core loop is clear within 60 seconds without reading anything.
+- Meaningful decisions under pressure (routing, triage, can capacity).
+- Difficulty ramps: slow start, bugs arrive later, ladies get pickier.
+- Return-visit hook works (offline growth + "while you were away" payoff).
+- Progression: upgrades and level unlocks always give a next goal.
+
+## 2. UX / UI
+- Every plant state readable at a glance (thirst, bloom, bugs, wilt).
+- One-input (mouse/trackpad) play actually works; contextual actions never guess wrong.
+- Feedback juice: particles, floating text, sound on every meaningful event.
+- HUD: coins, hearts, can level, orders, weather — visible, uncluttered.
+- Tutorial teaches by doing; no walls of text. Pause, mute, reset available.
+
+## 3. Platform / Code
+- Zero-dependency static site; loads fast; works in Chrome/Safari/Firefox.
+- Pure sim core with unit tests passing (`node --test`).
+- Versioned save schema; corrupt/legacy saves handled without crashing.
+- Offline fast-forward correct and capped (no dead garden on return).
+- 60 fps target with delta-time stepping (no frame-rate-dependent logic).
+
+## 4. Operations
+- GitHub repo with clean history, README (play link, dev setup, controls).
+- GitHub Pages auto-deploy from main; pushing = shipping.
+- Tests runnable in one command; CI workflow runs them on every push.
+- Save-schema version documented for future migrations.
+
+## Score log
+| Iteration | Gameplay | UX/UI | Platform | Ops | Weakest link fixed |
+|---|---|---|---|---|---|
